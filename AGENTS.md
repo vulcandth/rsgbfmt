@@ -1,6 +1,8 @@
 # Working on rsgbfmt
 
-Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` before submitting changes. For formatter changes, exercise a second formatting pass and test sensitive syntax with RGBDS.
+Run `cargo fmt --all --check`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` before submitting changes. Run `cargo deny --locked check` and generate the license notices using the command in the README. Keep the accepted licenses in `about.toml` and `deny.toml` in sync. For formatter changes, exercise a second formatting pass and test sensitive syntax with RGBDS.
+
+Every assembly sample used to test formatting must assemble successfully with `rgbasm` as part of that test. Use the shared test helper to assemble and link the exact input and output and compare their ROM bytes. Include complete sections, labels, macros and symbols as needed. Run these tests in the normal `cargo test` suite.
 
 ## [Attribution](https://gbdev.io/aipolicy.html#attribution)
 

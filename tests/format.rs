@@ -1,9 +1,31 @@
 use rsgbfmt::{Case, Config, Indent, format_source};
+mod support;
 
 fn verify(source: &str, expected: &str, config: &Config) {
     let result = format_source(source, config);
     assert_eq!(result, expected);
     assert_eq!(format_source(&result, config), result);
+    assert!(
+        support::rom(source.as_bytes()) == support::rom(result.as_bytes()),
+        "ROM mismatch"
+    );
+}
+
+#[test]
+fn readme_example() {
+    let readme = include_str!("../README.md");
+    let examples: Vec<_> = readme
+        .split("```asm")
+        .skip(1)
+        .map(|block| {
+            let (_, rest) = block.split_once('\n').unwrap();
+            rest.split_once("```").unwrap().0
+        })
+        .collect();
+    let [before, after] = examples[..] else {
+        panic!("expected a before-and-after example")
+    };
+    verify(before, after, &Config::default());
 }
 
 #[test]
@@ -29,19 +51,23 @@ fn alternate_layout_and_independent_case() {
         ..Config::default()
     };
     verify(
-        "SECTION \"x\", ROM0\nif Foo\n\tld a,[$fFaB]\n\tdb $1a\nendc",
-        "section \"x\", ROM0\nIF Foo\n    LD   A,[$FFAB]\n    DB $1A\nENDC",
+        "SECTION \"x\", ROM0\nif 1\n\tld a,[$fFaB]\n\tdb $1a\nendc",
+        "section \"x\", ROM0\nIF 1\n    LD   A,[$FFAB]\n    DB $1A\nENDC",
         &config,
     );
 }
 
 #[test]
 fn raw_arguments_expressions_and_labels() {
-    let source = "  MyMacro $Ab,   A\\,B,  HL\n#ld: DB 1\n:  LD A,B\nFoo:: LD B,C\n  LD B,C :: my_macro A,B\n  Print? \";,HL\", A\n DEF   Pad     EQU  1\n";
+    let source = concat!(
+        "SECTION \"Raw\", ROM0\nMACRO MyMacro\n\tdb _NARG\nENDM\n",
+        "  MyMacro $Ab,   A\\,B,  HL\n#ld: DB 1\n:  LD A,B\nFoo:: LD B,C\n",
+        "Inline: MyMacro A,B\n  MyMacro \";,HL\", A\n DEF   Pad     EQU  1\n"
+    );
     verify(source, source, &Config::default());
     verify(
-        "  LD A,#HL\n JP Label.hL\n ld A, LOW(Name,  X)\n  LD A,';'\n",
-        "\tld a, #HL\n\tjp Label.hL\n\tld A, LOW(Name,  X)\n\tld A,';'\n",
+        "SECTION \"Expr\", ROM0\nDEF #HL EQU 42\nLabel:\n.hL:\n  LD A,#HL\n JP Label.hL\n ld A, STRCMP(\"x\",  \"x\")\n  LD A,';'\n",
+        "SECTION \"Expr\", ROM0\nDEF #HL EQU 42\nLabel:\n.hL:\n\tld a, #HL\n\tjp Label.hL\n\tld A, STRCMP(\"x\",  \"x\")\n\tld A,';'\n",
         &Config::default(),
     );
 }
@@ -49,6 +75,7 @@ fn raw_arguments_expressions_and_labels() {
 #[test]
 fn sensitive_physical_lines() {
     let protected = concat!(
+        "SECTION \"Text\", ROM0\nMACRO my_macro\n\tdb _NARG\nENDM\nDEF Generated EQU 3\n",
         "  DB \"\"\"one\n    LD A,B\n; two\"\"\"\n",
         "  DB #\"\"\"one\\\n    LD A,B\nthree\"\"\"\n",
         "  my_macro text, \\  ; a quote \" here\n   LD A,B\n",
@@ -68,11 +95,17 @@ fn sensitive_physical_lines() {
 #[test]
 fn text_boundaries() {
     verify(
-        "\u{feff}  RET\r\n; 雪\n  DB \"é;,ß\"",
-        "\u{feff}\tret\r\n; 雪\n\tdb \"é;,ß\"",
+        "SECTION \"UTF8\", ROM0\r\n  RET\r\n; 雪\n  DB \"é;,ß\"",
+        "SECTION \"UTF8\", ROM0\r\n\tret\r\n; 雪\n\tdb \"é;,ß\"",
         &Config::default(),
     );
-    for input in ["", "\n", "\r\n", "  \n", " LD A,B\r RET\r"] {
+    for input in [
+        "",
+        "\n",
+        "\r\n",
+        "  \n",
+        "SECTION \"CR\", ROM0\r LD A,B\r RET\r",
+    ] {
         verify(input, input, &Config::default());
     }
 }
