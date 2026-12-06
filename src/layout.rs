@@ -1,7 +1,7 @@
 use crate::lexer::{Code, Lexer};
 use crate::statement::{self, Definition};
 use crate::{BLANK, CONTROL, Config, DATA, INSTRUCTIONS, Indent, STRUCTURAL};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) fn width(text: &str, tab: usize) -> usize {
     text.chars().fold(0, |column, c| {
@@ -24,7 +24,7 @@ impl Blocks {
         let open = match row.key.as_str() {
             "macro" | "macro?" => "endm",
             "if" => "endc",
-            "for" | "rept" => "endr",
+            "for" | "for?" | "rept" | "rept?" => "endr",
             _ => {
                 if let Some(&(close, level)) = self.stack.last() {
                     if row.key == close {
@@ -82,6 +82,8 @@ pub(crate) struct Line<'a> {
     pub kind: Kind,
     pub level: usize,
     pub directive_level: Option<usize>,
+    pub extra_margin: usize,
+    pub value_gap: usize,
     pub column: Option<usize>,
     pub macro_gap: usize,
     pub table_gap: Option<usize>,
@@ -136,6 +138,8 @@ impl<'a> Line<'a> {
             kind,
             level: 1,
             directive_level: None,
+            extra_margin: 0,
+            value_gap: 1,
             column: None,
             macro_gap: 1,
             table_gap: None,
@@ -197,7 +201,7 @@ impl<'a> Line<'a> {
     pub fn directive_margin(&self, cfg: &Config, tab: usize) -> usize {
         match (cfg.indent, self.directive_level) {
             (Indent::Preserve, _) | (_, None) => width(self.leading, tab),
-            (_, Some(level)) => level * tab,
+            (_, Some(level)) => level * tab + self.extra_margin,
         }
     }
 }
@@ -239,8 +243,8 @@ fn slot(row: &Line<'_>, cfg: &Config, tab: usize) -> Option<Slot> {
             group,
             margin: target_margin,
             minimum,
-            existing: if row.rest.len() == row.args.len() + 1 && margin == target_margin {
-                row.old_column(def.operator, tab)
+            existing: if row.rest.len() == row.args.len() + 1 {
+                target_margin + row.old_column(def.operator, tab) - margin
             } else {
                 minimum
             },
@@ -273,9 +277,126 @@ fn filler(row: &Line<'_>, group: Group, cfg: &Config) -> bool {
         }
 }
 
+// In a declaration list the shallowest DEF belongs to the enclosing
+// assembler block. Deeper declarations can describe the field above them.
+fn declaration_margins(lines: &mut [Line<'_>], tab: usize) {
+    let member = |row: &Line<'_>| {
+        row.label.is_empty()
+            && ((row.kind == Kind::Definition && row.scan.is_some())
+                || row.text.trim_start_matches(BLANK).starts_with(';')
+                || row.text.trim_matches(BLANK).is_empty())
+    };
+    for run in
+        lines.chunk_by_mut(|a, b| member(a) && member(b) && a.directive_level == b.directive_level)
+    {
+        if run[0].directive_level.is_none() {
+            continue;
+        }
+        let base = run
+            .iter()
+            .filter(|r| r.kind == Kind::Definition)
+            .map(|r| width(r.leading, tab))
+            .min()
+            .unwrap_or(0);
+        for row in run.iter_mut().filter(|r| r.kind == Kind::Definition) {
+            row.extra_margin = width(row.leading, tab) - base;
+        }
+    }
+}
+
+struct ValueField {
+    operator: usize,
+    gap: usize,
+    number_end: Option<usize>,
+}
+
+fn equ_value(row: &Line<'_>, tab: usize) -> Option<ValueField> {
+    let def = Definition::parse(row.args)?;
+    if !def.operator.eq_ignore_ascii_case("equ") || def.value.is_empty() {
+        return None;
+    }
+    let operator = row.old_column(def.operator, tab);
+    let gap = row.old_column(def.value, tab) - operator - def.operator.len();
+    let number = statement::word(def.value).0;
+    let digits = number.strip_prefix(['-', '+']).unwrap_or(number);
+    let numeric = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+    Some(ValueField {
+        operator: operator - width(row.leading, tab),
+        gap,
+        number_end: numeric.then_some(gap + number.len()),
+    })
+}
+
+fn preserve_value_columns(lines: &mut [Line<'_>], cfg: &Config, tab: usize) {
+    // Sibling EQU rows can have intervening declarations at another margin,
+    // as with OAM fields and their coordinate offsets in hardware.inc.
+    let mut siblings: HashMap<usize, (usize, ValueField)> = HashMap::new();
+    for i in 0..lines.len() {
+        let row = &lines[i];
+        if row.kind != Kind::Definition || !row.label.is_empty() || row.scan.is_none() {
+            siblings.clear();
+            continue;
+        }
+        let margin = row.directive_margin(cfg, tab);
+        let Some(field) = equ_value(row, tab) else {
+            siblings.remove(&margin);
+            continue;
+        };
+        if let Some((previous, a)) = siblings.get(&margin)
+            && a.operator == field.operator
+            && (a.gap == field.gap || (a.number_end.is_some() && a.number_end == field.number_end))
+        {
+            lines[*previous].value_gap = a.gap;
+            lines[i].value_gap = field.gap;
+        }
+        siblings.insert(margin, (i, field));
+    }
+}
+
+// A repeated operator column is evidence of an existing
+// table. Mark its edges before the general longest-prefix alignment pass.
+fn definition_boundaries(lines: &[Line<'_>], cfg: &Config, tab: usize) -> Vec<bool> {
+    let mut edges = vec![false; lines.len() + 1];
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].kind != Kind::Definition {
+            i += 1;
+            continue;
+        }
+        let Some(first) = slot(&lines[i], cfg, tab) else {
+            i += 1;
+            continue;
+        };
+        let mut end = i + 1;
+        while end < lines.len() && lines[end].kind == Kind::Definition {
+            let Some(next) = slot(&lines[end], cfg, tab) else {
+                break;
+            };
+            if next.group != first.group
+                || next.margin != first.margin
+                || next.existing != first.existing
+            {
+                break;
+            }
+            end += 1;
+        }
+        if end - i >= 2 {
+            edges[i] = i > 0 && lines[i - 1].kind == Kind::Definition;
+            edges[end] = end < lines.len() && lines[end].kind == Kind::Definition;
+        }
+        i = end;
+    }
+    edges
+}
+
 /// Align contiguous declarations of the same kind. Retain a shared existing
 /// column when it fits; otherwise use the longest prefix plus one space.
 pub(crate) fn align(lines: &mut [Line<'_>], cfg: &Config, tab: usize) {
+    declaration_margins(lines, tab);
+    if cfg.align_blocks {
+        preserve_value_columns(lines, cfg, tab);
+    }
+    let boundaries = definition_boundaries(lines, cfg, tab);
     let mut i = 0;
     while i < lines.len() {
         let Some(first) = slot(&lines[i], cfg, tab) else {
@@ -286,12 +407,14 @@ pub(crate) fn align(lines: &mut [Line<'_>], cfg: &Config, tab: usize) {
         let mut last = i;
         let mut minimum = first.minimum;
         let mut same_column = true;
-        while end < lines.len() {
+        let mut padded = first.existing > first.minimum;
+        while end < lines.len() && !boundaries[end] {
             if let Some(s) = slot(&lines[end], cfg, tab) {
                 if s.group != first.group || s.margin != first.margin {
                     break;
                 }
                 minimum = minimum.max(s.minimum);
+                padded |= s.existing > s.minimum;
                 same_column &= first.existing == s.existing;
                 last = end;
             } else if !filler(&lines[end], first.group, cfg) {
@@ -305,7 +428,7 @@ pub(crate) fn align(lines: &mut [Line<'_>], cfg: &Config, tab: usize) {
             minimum
         };
         for row in &mut lines[i..=last] {
-            if cfg.align_blocks {
+            if cfg.align_blocks && (first.group != Group::Variable || padded) {
                 row.column = Some(target);
             } else if filler(row, first.group, cfg) && width(row.leading, tab) == first.existing {
                 row.column = Some(first.existing);

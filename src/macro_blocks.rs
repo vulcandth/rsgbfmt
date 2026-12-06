@@ -64,7 +64,7 @@ pub(crate) fn indent_members<'a>(lines: &mut [Line<'a>], rules: &BTreeMap<String
                 }
             }
             "macro" | "macro?" => scopes.push(std::mem::take(&mut parents)),
-            "rept" | "for" => scopes.push(parents.clone()),
+            "rept" | "rept?" | "for" | "for?" => scopes.push(parents.clone()),
             "endr" | "endm" => parents = scopes.pop().unwrap_or_default(),
             _ if row.kind == Kind::Macro => {
                 let name = row.head.trim_end_matches('?');

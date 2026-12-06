@@ -290,7 +290,7 @@ fn directive_arguments_in_macro_blocks() {
     );
     let expected = concat!(
         "SECTION \"Expand\", ROM0\nMACRO pair\n\tif \\1\n",
-        "\t\tDEF pos   = 1\n\t\tREDEF pos += 2\n\t\tdb \\1, \\2, pos\n\telse\n\t\tdb 0\n\tendc\nENDM\n\tpair 4, 7\n"
+        "\t\tDEF pos = 1\n\t\tREDEF pos += 2\n\t\tdb \\1, \\2, pos\n\telse\n\t\tdb 0\n\tendc\nENDM\n\tpair 4, 7\n"
     );
     verify(src, expected, &Config::default());
 }
@@ -334,6 +334,82 @@ fn configured_macro_families_follow_conditional_paths() {
         &format!("{prelude}{expected}"),
         &config,
     );
+}
+
+#[test]
+fn quiet_loops_indent_definitions_and_close_at_the_opener() {
+    let source = concat!(
+        "SECTION \"Loops\", ROM0\nMACRO emit\nrept? 2\nfor? i, 2\n",
+        "DEF value = i\n db value\nendr\nDEF other = 7\n db other\nendr\nENDM\n emit\n"
+    );
+    let expected = concat!(
+        "SECTION \"Loops\", ROM0\nMACRO emit\n\trept? 2\n\t\tfor? i, 2\n",
+        "\t\t\tDEF value = i\n\t\t\tdb value\n\t\tendr\n\t\tDEF other = 7\n\t\tdb other\n\tendr\nENDM\n\temit\n"
+    );
+    verify(source, expected, &Config::default());
+}
+
+#[test]
+fn equ_tables_keep_right_aligned_values_and_inline_comments() {
+    let layout = concat!(
+        "DEF percent EQUS \"* 2\"\n\n",
+        "DEF RATE_ZERO EQU   0 percent ; zero\nDEF RATE_LOW  EQU  12 percent ; low\n",
+        "DEF RATE_HIGH EQU 100 percent ; high\n\nDEF PLAYER EQU  0\nDEF TALKED EQU -2\n",
+        "SECTION \"Rates\", ROM0\n\tdw RATE_ZERO, RATE_LOW, RATE_HIGH, PLAYER, TALKED\n"
+    );
+    verify(layout, layout, &Config::default());
+    let compact = layout
+        .replace("EQU   0", "EQU 0")
+        .replace("EQU  12", "EQU 12")
+        .replace("EQU  0", "EQU 0")
+        .replace("LOW  EQU", "LOW EQU");
+    verify(
+        layout,
+        &compact,
+        &Config {
+            align_blocks: false,
+            ..Config::default()
+        },
+    );
+}
+
+#[test]
+fn adjacent_register_and_flag_tables_keep_separate_columns() {
+    let layout = concat!(
+        "DEF RTC_S  EQU 1\nDEF RTC_M  EQU 2\nDEF RTC_DL EQU 3\n",
+        "DEF RTC_DH_HI       EQU 4\nDEF RTC_DH_HALT     EQU 5\nDEF RTC_DH_OVERFLOW EQU 6\n",
+        "SECTION \"Clock\", ROM0\n\tdb RTC_S, RTC_M, RTC_DL, RTC_DH_HI, RTC_DH_HALT, RTC_DH_OVERFLOW\n"
+    );
+    verify(layout, layout, &Config::default());
+}
+
+#[test]
+fn guarded_field_definitions_keep_their_relative_depth_and_columns() {
+    let source = concat!(
+        "if !DEF(GUARD)\nDEF GUARD EQU 1\nrsreset\n",
+        "DEF OAMA_Y      rb\n    DEF OAM_Y_OFS EQU 16\n",
+        "DEF OAMA_X      rb\n    DEF OAM_X_OFS EQU  8\n",
+        "DEF OAMA_TILEID rb\nDEF OAMA_FLAGS  rb\n",
+        "    DEF B_OAM_PRIO EQU 7\n; mask for the preceding bit\n        DEF OAM_PRIO EQU 1 << B_OAM_PRIO\n",
+        "DEF OBJ_SIZE    rb 0\nendc\nSECTION \"Offsets\", ROM0\n\tdb OAMA_Y, OAMA_X, OAMA_TILEID, OAMA_FLAGS, OBJ_SIZE, OAM_PRIO, OAM_Y_OFS, OAM_X_OFS\n"
+    );
+    let expected = source
+        .replace("\n        DEF", "\n\t\t\tDEF")
+        .replace("\n    DEF", "\n\t\tDEF")
+        .replace("\nDEF", "\n\tDEF")
+        .replace("\nrsreset", "\n\trsreset");
+    verify(source, &expected, &Config::default());
+}
+
+#[test]
+fn compact_assignments_and_padded_assignment_tables() {
+    let layout = concat!(
+        "DEF very_long_computed_flags = 0\nDEF very_long_computed_flags |= 1\n",
+        "DEF _x = 2\nDEF _y = 3\n\n",
+        "DEF v        = 4\nDEF variable = 5\n",
+        "SECTION \"Locals\", ROM0\n\tdb very_long_computed_flags, _x, _y, v, variable\n"
+    );
+    verify(layout, layout, &Config::default());
 }
 
 #[test]

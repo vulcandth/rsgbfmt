@@ -55,7 +55,9 @@ const CONTROL: &[&str] = &[
     "else",
     "endc",
     "rept",
+    "rept?",
     "for",
+    "for?",
     "endr",
     "shift",
     "break",
@@ -138,7 +140,7 @@ fn directive_args(row: &Line<'_>, scan: &lexer::Code, cfg: &Config, out: &mut St
         }
         out.push_str(def.operator);
         if !def.value.is_empty() {
-            out.push(' ');
+            spaces(out, row.value_gap);
             out.push_str(def.value);
         }
         return;
@@ -233,6 +235,10 @@ fn format_line(row: &Line<'_>, config: &Config, out: &mut String) {
         }
     } else if let Some(level) = row.directive_level {
         indent(config, row.leading, level, out);
+        if !matches!(config.indent, Indent::Preserve) {
+            indent(config, "", row.extra_margin / tab, out);
+            spaces(out, row.extra_margin % tab);
+        }
     } else {
         out.push_str(row.leading);
     }
