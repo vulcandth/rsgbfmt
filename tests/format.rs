@@ -52,7 +52,7 @@ fn alternate_layout_and_independent_case() {
     };
     verify(
         "SECTION \"x\", ROM0\nif 1\n\tld a,[$fFaB]\n\tdb $1a\nendc",
-        "section \"x\", ROM0\nIF 1\n    LD   A,[$FFAB]\n    DB $1A\nENDC",
+        "section \"x\",ROM0\nIF 1\n    LD   A,[$FFAB]\n    DB $1A\nENDC",
         &config,
     );
 }
@@ -64,7 +64,12 @@ fn raw_arguments_expressions_and_labels() {
         "  MyMacro $Ab,   A\\,B,  HL\n#ld: DB 1\n:  LD A,B\nFoo:: LD B,C\n",
         "Inline: MyMacro A,B\n  MyMacro \";,HL\", A\n DEF   Pad     EQU  1\n"
     );
-    verify(source, source, &Config::default());
+    let expected = concat!(
+        "SECTION \"Raw\", ROM0\nMACRO MyMacro\n\tdb _NARG\nENDM\n",
+        "\tMyMacro $Ab,   A\\,B,  HL\n#ld: db 1\n: ld a, b\nFoo:: ld b, c\n",
+        "Inline: MyMacro A,B\n\tMyMacro \";,HL\", A\n DEF Pad EQU 1\n"
+    );
+    verify(source, expected, &Config::default());
     verify(
         "SECTION \"Expr\", ROM0\nDEF #HL EQU 42\nLabel:\n.hL:\n  LD A,#HL\n JP Label.hL\n ld A, STRCMP(\"x\",  \"x\")\n  LD A,';'\n",
         "SECTION \"Expr\", ROM0\nDEF #HL EQU 42\nLabel:\n.hL:\n\tld a, #HL\n\tjp Label.hL\n\tld A, STRCMP(\"x\",  \"x\")\n\tld A,';'\n",
@@ -84,7 +89,10 @@ fn sensitive_physical_lines() {
         "  db '\\'', \"a\\\";b\", #\"back\\\"  ; c\n",
         "  LD A,{Generated}\n",
     );
-    let expected = protected.replace("  db '\\''", "\tdb '\\''");
+    let expected = protected
+        .replace("  db '\\''", "\tdb '\\''")
+        .replace("  LD A,{Generated}", "\tld A,{Generated}")
+        .replace("  my_macro text", "\tmy_macro text");
     verify(
         &format!("{protected}  RET\n"),
         &format!("{expected}\tret\n"),
@@ -131,13 +139,7 @@ fn macro_branches_repetitions_and_instruction_spacing() {
         indent_width: 2,
         ..Config::default()
     };
-    let expected = expected
-        .replace("\t\t\tld a, b", "      ld a, b")
-        .replace("\t\tinc c", "    inc c")
-        .replace("\t\tand PAD_UP", "    and PAD_UP")
-        .replace("\t\tcp PAD_UP", "    cp PAD_UP")
-        .replace("\t\tld b, 6", "    ld b, 6")
-        .replace("\tret", "  ret");
+    let expected = expected.replace('\t', "  ");
     verify(input, &expected, &spaces);
 }
 
@@ -175,4 +177,118 @@ fn preserve_matching_reservation_columns_including_macro_fields() {
         ..Config::default()
     };
     verify(input, &expected.replace("        ds", "\tds"), &config);
+}
+
+#[test]
+fn align_offset_tables_and_their_reservation_macro() {
+    let source = concat!(
+        "MACRO rb_skip\n\trsset _RS + 1\nENDM\nrsreset\n",
+        "DEF   T_ID rb\nDEF T_STATUS     rb  2\nrb_skip\nDEF T_MAXIMUM rw\n",
+        "DEF T_ALIAS EQU  T_MAXIMUM\nDEF T_OTHER_ALIAS EQU T_STATUS + 1\n",
+        "SECTION  \"Table, test\" ,ROM0\n\tdb T_ID,T_STATUS,T_MAXIMUM,T_ALIAS,T_OTHER_ALIAS,_RS\n"
+    );
+    let expected = concat!(
+        "MACRO rb_skip\n\trsset _RS + 1\nENDM\nrsreset\n",
+        "DEF T_ID      rb\nDEF T_STATUS  rb 2\n              rb_skip\nDEF T_MAXIMUM rw\n",
+        "DEF T_ALIAS       EQU T_MAXIMUM\nDEF T_OTHER_ALIAS EQU T_STATUS + 1\n",
+        "SECTION \"Table, test\", ROM0\n\tdb T_ID, T_STATUS, T_MAXIMUM, T_ALIAS, T_OTHER_ALIAS, _RS\n"
+    );
+    verify(source, expected, &Config::default());
+    let compact = expected
+        .replace("T_ID      rb", "T_ID rb")
+        .replace("T_STATUS  rb", "T_STATUS rb")
+        .replace("              rb_skip", "\trb_skip")
+        .replace("T_ALIAS       EQU", "T_ALIAS EQU");
+    verify(
+        source,
+        &compact,
+        &Config {
+            align_blocks: false,
+            ..Config::default()
+        },
+    );
+}
+
+#[test]
+fn macro_payloads_and_inline_label_statements() {
+    let prelude = concat!(
+        "MACRO emit_len\n\tdb STRLEN(\"\\1\")\nENDM\n",
+        "MACRO emit_two\n\tdb STRLEN(\"\\1\"), STRLEN(\"\\2\")\nENDM\n"
+    );
+    let source = concat!(
+        "SECTION \"Calls\", ROM0\n  Entry::    LD B,  6\n",
+        "  .loop:\n  emit_len   two   words\n emit_two   a\\,b,   p   q    ; spacing is data\n",
+        "   :   JR .done\n    .done\n    Field: db  1\nLongerField::   db  2\n",
+        "Inline:   emit_len    three   words\n\tjr .back\n.back: ret\n"
+    );
+    let expected = concat!(
+        "SECTION \"Calls\", ROM0\nEntry:: ld b, 6\n",
+        ".loop:\n\temit_len two   words\n\temit_two a\\,b,   p   q    ; spacing is data\n",
+        ": jr .done\n.done\nField:        db  1\nLongerField:: db  2\n",
+        "Inline:       emit_len three   words\n\tjr .back\n.back: ret\n"
+    );
+    verify(
+        &format!("{prelude}{source}"),
+        &format!("{prelude}{expected}"),
+        &Config::default(),
+    );
+}
+
+#[test]
+fn directive_separators_respect_strings_and_nested_expressions() {
+    let source = concat!(
+        "SECTION    \"Commas, and ; comments\" ,ROM0\n",
+        "  db \"a,b;c\" ,STRCMP(\"X,Y\",  \"X,Y\"),',' ,#\"q,r\", $AB\n",
+        " for    i , 0,2\n   db i\n   endr\n"
+    );
+    let expected = concat!(
+        "SECTION \"Commas, and ; comments\", ROM0\n",
+        "\tdb \"a,b;c\", STRCMP(\"X,Y\",  \"X,Y\"), ',', #\"q,r\", $ab\n",
+        "\tfor i, 0, 2\n\t\tdb i\n\tendr\n"
+    );
+    verify(source, expected, &Config::default());
+}
+
+#[test]
+fn external_macro_name_and_first_argument_columns() {
+    // The EQUS alias resolves at assembly time, as a macro supplied by an
+    // include would. Its invocation has no arguments and starts in column one.
+    let setup = concat!(
+        "MACRO long_emitter\n\tdb _NARG\nENDM\n",
+        "MACRO short\n\tdb _NARG\nENDM\nDEF External EQUS \"long_emitter\"\nSECTION \"Calls\", ROM0\n"
+    );
+    let src = format!("{setup}External\n  short a,b\n   long_emitter  a,    b\n");
+    let expected = format!("{setup}\tExternal\n\tshort        a,b\n\tlong_emitter a,    b\n");
+    verify(
+        &src,
+        &expected,
+        &Config {
+            macro_names: vec!["External".into()],
+            ..Config::default()
+        },
+    );
+    let compact =
+        format!("{setup}MACRO nested_calls\n\tshort x\n\tlong_emitter x\nENDM\n\tnested_calls\n");
+    verify(&compact, &compact, &Config::default());
+    verify(
+        &compact,
+        &compact.replace("short x", "short        x"),
+        &Config {
+            align_macro_arguments: true,
+            ..Config::default()
+        },
+    );
+}
+
+#[test]
+fn directive_arguments_in_macro_blocks() {
+    let src = concat!(
+        "SECTION \"Expand\", ROM0\nMACRO pair\nif \\1\n",
+        " DEF  pos=1\n REDEF pos +=2\n   db \\1 ,\\2,pos\nelse\n db 0\nendc\nENDM\n   pair 4, 7\n"
+    );
+    let expected = concat!(
+        "SECTION \"Expand\", ROM0\nMACRO pair\n\tif \\1\n",
+        "\t\tDEF pos   = 1\n\t\tREDEF pos += 2\n\t\tdb \\1, \\2, pos\n\telse\n\t\tdb 0\n\tendc\nENDM\n\tpair 4, 7\n"
+    );
+    verify(src, expected, &Config::default());
 }

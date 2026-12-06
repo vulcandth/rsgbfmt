@@ -2,6 +2,9 @@
 mod config;
 mod layout;
 mod lexer;
+mod statement;
+use layout::{Kind, Line};
+use std::collections::HashSet;
 
 pub use config::{Case, Config, Indent};
 use lexer::Lexer;
@@ -31,10 +34,38 @@ const STRUCTURAL: &[&str] = &[
     "nextu",
     "endu",
     "endsection",
+    "macro?",
+    "align",
+    "fragment",
+    "charmap",
+    "newcharmap",
+    "setcharmap",
+    "pushc",
+    "popc",
+    "pusho",
+    "popo",
+    "opt",
 ];
 const DATA: &[&str] = &["db", "dw", "dl", "ds"];
 const CONTROL: &[&str] = &[
-    "if", "elif", "else", "endc", "rept", "for", "endr", "shift", "break",
+    "if",
+    "elif",
+    "else",
+    "endc",
+    "rept",
+    "for",
+    "endr",
+    "shift",
+    "break",
+    "rsset",
+    "rsreset",
+    "print",
+    "println",
+    "fail",
+    "fatal",
+    "warn",
+    "assert",
+    "static_assert",
 ];
 const REGISTERS: &[&str] = &[
     "a", "b", "c", "d", "e", "h", "l", "af", "bc", "de", "hl", "sp", "hli", "hld", "hl+", "hl-",
@@ -75,126 +106,221 @@ fn operand(text: &str, config: &Config, out: &mut String) {
     }
 }
 
-fn format_line(
-    line: &str,
-    scan: lexer::Code,
-    level: usize,
-    aligned: bool,
-    config: &Config,
-    out: &mut String,
-) {
-    let end = scan.end;
-    let code = line[..end].trim_end_matches(BLANK);
-    let statement = code.trim_start_matches(BLANK);
-    let leading = &code[..code.len() - statement.len()];
-    let (head, rest) = statement.split_at(statement.find(BLANK).unwrap_or(statement.len()));
-    let key = head.to_ascii_lowercase();
+fn spaces(out: &mut String, count: usize) {
+    out.extend(std::iter::repeat_n(' ', count));
+}
 
-    if INSTRUCTIONS.contains(&key.as_str()) {
-        indent(config, leading, level, out);
-        config.instruction_case.write(head, out);
-        if !rest.is_empty() {
-            let gap = usize::from(config.operand_column)
-                .saturating_sub(head.len())
-                .max(1);
-            out.extend(std::iter::repeat_n(' ', gap));
-            let args = rest.trim_start_matches(BLANK);
-            // A function call can take a symbol name as an argument. Keep its
-            // expression intact, including commas inside the parentheses.
-            if scan.contains_literal
-                || args.contains(['(', ')'])
-                || args
-                    .split(',')
-                    .any(|arg| arg.trim_matches(BLANK).is_empty())
+fn directive_args(row: &Line<'_>, scan: &lexer::Code, cfg: &Config, out: &mut String) {
+    if row.args.is_empty() {
+        return;
+    }
+    // Preserve existing numeric table padding, while normalizing missing
+    // separators and the layout of ordinary directive argument lists.
+    if row.kind == Kind::Data && cfg.align_blocks && row.rest.starts_with("  ") {
+        out.push_str(&row.rest[..row.rest.len() - row.args.len()]);
+    } else {
+        out.push(' ');
+    }
+    if row.kind == Kind::Definition
+        && let Some(def) = statement::Definition::parse(row.args)
+    {
+        out.push_str(def.symbol);
+        if let Some(column) = row.column {
+            let prefix = row.directive_margin(cfg, usize::from(cfg.indent_width).max(1))
+                + row.head.len()
+                + 1
+                + def.symbol.chars().count();
+            spaces(out, column.saturating_sub(prefix).max(1));
+        } else {
+            out.push(' ');
+        }
+        out.push_str(def.operator);
+        if !def.value.is_empty() {
+            out.push(' ');
+            out.push_str(def.value);
+        }
+        return;
+    }
+    if (scan.expansion && (row.args.contains(['{', '}']) || row.args.contains("\\<")))
+        || row.key == "opt"
+    {
+        out.push_str(row.args);
+        return;
+    }
+    let mut first = true;
+    statement::arguments(row.args, |arg| {
+        if !first {
+            out.push(',');
+            if arg.trim_matches(BLANK).is_empty() {
+                return;
+            }
+            if row.kind == Kind::Data && cfg.align_blocks && arg.starts_with("  ") {
+                out.push_str(&arg[..arg.len() - arg.trim_start_matches(BLANK).len()]);
+            } else if cfg.space_after_comma {
+                out.push(' ');
+            }
+        }
+        first = false;
+        let arg = arg.trim_matches(BLANK);
+        if row.kind == Kind::Data && is_hex(arg) {
+            cfg.hex_case.write(arg, out)
+        } else {
+            out.push_str(arg);
+        }
+    });
+}
+
+fn format_line(row: &Line<'_>, config: &Config, out: &mut String) {
+    if row.scan.is_none() && row.kind != Kind::Macro {
+        out.push_str(row.text);
+        return;
+    }
+    let suffix = if row.kind == Kind::Macro || row.suffix.contains(';') {
+        row.suffix
+    } else {
+        ""
+    };
+    let local = row.label.is_empty()
+        && row.head.starts_with('.')
+        && statement::name(row.head)
+        && row.args.is_empty();
+    if row.label.is_empty() && row.kind == Kind::Other && !local {
+        out.push_str(row.text);
+        return;
+    }
+    let tab = usize::from(config.indent_width).max(1);
+    if !row.label.is_empty() || local {
+        indent(config, row.leading, 0, out);
+        out.push_str(if local { row.head } else { row.label });
+        if local || row.head.is_empty() {
+            out.push_str(suffix);
+            return;
+        }
+        let margin = if matches!(config.indent, Indent::Preserve) {
+            layout::width(row.leading, tab)
+        } else {
+            0
+        };
+        let prefix = margin + row.label.chars().count();
+        // Keep existing field padding when only ds preservation is enabled.
+        let fallback = if row.kind == Kind::Data && config.preserve_ds_alignment {
+            row.old_column(row.head, tab)
+        } else {
+            0
+        };
+        spaces(
+            out,
+            row.column.unwrap_or(fallback).saturating_sub(prefix).max(1),
+        );
+    } else if matches!(row.kind, Kind::Instruction | Kind::Data | Kind::Macro) {
+        if let Some(column) = row.column {
+            if matches!(config.indent, Indent::Preserve)
+                || layout::width(row.leading, tab) == column
             {
-                out.push_str(args);
+                out.push_str(row.leading)
             } else {
-                for (index, arg) in args.split(',').enumerate() {
-                    if index != 0 {
-                        out.push_str(if config.space_after_comma { ", " } else { "," });
+                spaces(out, column);
+            }
+        } else {
+            indent(config, row.leading, row.level, out);
+        }
+    } else if let Some(level) = row.directive_level {
+        indent(config, row.leading, level, out);
+    } else {
+        out.push_str(row.leading);
+    }
+
+    match row.kind {
+        Kind::Instruction => {
+            let scan = row.scan.as_ref().expect("editable instruction");
+            config.instruction_case.write(row.head, out);
+            if !row.args.is_empty() {
+                spaces(
+                    out,
+                    usize::from(config.operand_column)
+                        .saturating_sub(row.head.len())
+                        .max(1),
+                );
+                if scan.expansion || scan.contains_literal || row.args.contains(['(', ')']) {
+                    out.push_str(row.args);
+                } else {
+                    for (i, arg) in row.args.split(',').enumerate() {
+                        if i != 0 {
+                            out.push_str(if config.space_after_comma { ", " } else { "," });
+                        }
+                        operand(arg.trim_matches(BLANK), config, out);
                     }
-                    operand(arg.trim_matches(BLANK), config, out);
                 }
             }
         }
-    } else if DATA.contains(&key.as_str()) {
-        if aligned {
-            out.push_str(leading);
-        } else {
-            indent(config, leading, level, out);
+        Kind::Macro => {
+            out.push_str(row.head);
+            if !row.args.is_empty() {
+                spaces(out, row.macro_gap);
+                out.push_str(row.args);
+            }
         }
-        config.data_case.write(head, out);
-        if !scan.contains_literal && rest.split(',').all(|arg| is_hex(arg.trim_matches(BLANK))) {
-            config.hex_case.write(rest, out);
-        } else {
-            out.push_str(rest);
+        Kind::Other => {
+            out.push_str(row.head);
+            out.push_str(row.rest);
         }
-    } else if STRUCTURAL.contains(&key.as_str()) || CONTROL.contains(&key.as_str()) {
-        out.push_str(leading);
-        let case = if CONTROL.contains(&key.as_str()) {
-            config.control_case
-        } else {
-            config.directive_case
-        };
-        case.write(head, out);
-        out.push_str(rest);
-    } else {
-        out.push_str(line);
-        return;
+        kind => {
+            let case = match kind {
+                Kind::Data => config.data_case,
+                Kind::Control => config.control_case,
+                _ => config.directive_case,
+            };
+            case.write(row.head, out);
+            directive_args(
+                row,
+                row.scan.as_ref().expect("editable directive"),
+                config,
+                out,
+            );
+        }
     }
-    if end < line.len() {
-        // Retain the author's separator and the complete inline comment.
-        out.push_str(&line[code.len()..]);
-    }
+    out.push_str(suffix);
 }
 
-/// Format UTF-8 RGBASM source. Preserve its BOM, physical line endings and
-/// final newline status. Unrecognized statements are copied verbatim.
+/// Format UTF-8 RGBASM source, retaining the BOM and physical line endings.
 pub fn format_source(source: &str, config: &Config) -> String {
-    let mut out = String::with_capacity(source.len());
     let mut lexer = Lexer::default();
     let mut blocks = layout::Blocks::default();
     let mut lines = Vec::new();
     let tab = usize::from(config.indent_width).max(1);
     let body = source.strip_prefix('\u{feff}').unwrap_or(source);
-    out.push_str(&source[..source.len() - body.len()]);
+    let mut names: HashSet<&str> = config.macro_names.iter().map(String::as_str).collect();
     for physical in body.split_inclusive('\n') {
-        let line = physical
+        let text = physical
             .strip_suffix("\r\n")
             .or_else(|| physical.strip_suffix('\n'))
             .unwrap_or(physical);
-        if line.contains('\r') {
-            // CR-only files need physical-line scanning of their own.
+        if text.contains('\r') {
             return source.to_owned();
         }
-        let level = blocks.level();
-        let mut field = layout::Field::Other;
-        if lexer.starts_statement() {
-            blocks.observe(line, tab);
-            if config.preserve_ds_alignment {
-                field = layout::Field::read(line, tab);
+        let mut row = Line::read(text, &physical[text.len()..], &mut lexer);
+        blocks.observe(&mut row, config, tab);
+        if matches!(row.key.as_str(), "macro" | "macro?") {
+            let name = if row.label.is_empty() {
+                statement::word(row.args).0
+            } else {
+                row.label.trim_end_matches(':')
+            };
+            if statement::name(name) {
+                names.insert(name);
             }
         }
-        lines.push(layout::Line {
-            text: line,
-            ending: &physical[line.len()..],
-            level,
-            field,
-            scan: lexer.scan(line),
-            aligned: false,
-        });
+        lines.push(row);
     }
-    if config.preserve_ds_alignment {
-        layout::mark_aligned(lines.iter_mut());
-        layout::mark_aligned(lines.iter_mut().rev());
+    for row in &mut lines {
+        row.classify_call(&names);
     }
-    for line in lines {
-        if let Some(scan) = line.scan {
-            format_line(line.text, scan, line.level, line.aligned, config, &mut out);
-        } else {
-            out.push_str(line.text);
-        }
-        out.push_str(line.ending);
+    layout::align(&mut lines, config, tab);
+    let mut out = String::with_capacity(source.len());
+    out.push_str(&source[..source.len() - body.len()]);
+    for row in lines {
+        format_line(&row, config, &mut out);
+        out.push_str(row.ending);
     }
     out
 }

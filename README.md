@@ -39,13 +39,15 @@ Main::
 	jr nz, .again
 ```
 
-The formatter handles instruction indentation, the gap before operands, commas, and case for recognized mnemonics, simple register/condition operands and standalone hex operands. It also formats the heads of recognized directives. For data directives it preserves operand spacing, including hand-aligned tables, and can change the case of lists consisting entirely of hexadecimal literals.
+Instructions use compact operand spacing by default, including `cp PAD_UP` and `ld b, 6`. Directives normalize the gap before their arguments and spacing around outer commas. Commas inside strings, character literals, memory operands and function calls stay inside their expressions. Definitions format the symbol, operator and value separately. Data lists support hexadecimal case conversion and retain existing multi-space column padding when block alignment is enabled.
 
-Inside `MACRO`, `IF`, `REPT`, and `FOR`, ordinary instructions and data start one indentation level beyond the opening directive. Openers keep their source placement, so a flush-left conditional can surround a routine, while an indented repeat inside a macro gives its body an extra level. `ELIF` and `ELSE` continue the same conditional. The formatter tracks blocks through macro parameters without expanding them.
+Inside `MACRO`, `IF`, `REPT` and `FOR`, instructions, macro calls and directives indent one level per block. The outer opener anchors the block. Branches and closing directives align with their opener. The formatter tracks literal control keywords through macro parameters without expanding them.
 
-A standalone `ds` keeps its indentation when it lines up with the data directive of an adjacent labeled field. This works on either side of a field and across consecutive reservations in the same column. Ordinary instructions still use the configured operand spacing, including `cp PAD_UP` and `ld b, 6`.
+Block alignment groups adjacent `DEF` and `REDEF` rows by purpose. Storage operators (`rb`, `rw`, `rl`), aliases (`EQU`, `EQUS`) and assignments each get their own column. An established shared column is retained when it fits. Uneven rows align to the longest prefix plus one space. A macro call between storage rows joins their operator column, so a misplaced `rb_skip` can be repaired. Labeled data fields also form groups, including aligned or intervening standalone `ds` reservations. Blank lines, standalone comments, and other statement families break groups.
 
-Labels, macro calls, multi-statement lines, block comments, interpolated code and multiline literals or continuations pass through verbatim. String contents and comment text retain their spelling. Complex instruction expressions retain their internal spelling. The initial release targets RGBASM. RSGBDS support is a future compatibility target. See the [research and compatibility notes](docs/research.md).
+Labels start in column one by default. Global, exported, raw, local and anonymous labels retain their spelling and colon form. An inline instruction, directive or macro call stays on the label's line and receives its own formatting. Macro calls keep their name and argument text, including internal spaces and escaped commas. Consecutive calls can align their first arguments. For an external no-argument macro invoked in column one, add its name to `macro_names` to distinguish it from a legacy bare label.
+
+Multiline literal contents, continuation payloads, and comment text retain their spelling. RGBASM is the supported assembler. See the [research and compatibility notes](docs/research.md).
 
 ## Configuration
 
@@ -74,7 +76,10 @@ Exclusions apply in check and write modes, including explicitly named files. Use
 | `indent` | `"tabs"` | Indent each level with a tab or `"spaces"`, or keep existing indentation with `"preserve"` |
 | `indent_width` | `4` | Spaces per level and tab stop width when measuring source columns, 1–255 |
 | `operand_column` | `0` | Minimum distance from the start of the mnemonic to the first operand, 0–255. Zero gives one separating space |
-| `space_after_comma` | `true` | Add a space after commas between simple instruction operands |
+| `space_after_comma` | `true` | Add a space after outer directive commas and commas between simple instruction operands |
+| `align_blocks` | `true` | Align declaration operators, labeled fields and consecutive macro calls. Set to `false` for compact statement spacing |
+| `align_macro_arguments` | `false` | With block alignment enabled, align first arguments even in runs that use a single space throughout. By default, a tab or extra space before an argument starts alignment for that run |
+| `macro_names` | `[]` | Case-sensitive names of external macros for ambiguous calls. Definitions in the current source file are discovered automatically |
 | `preserve_ds_alignment` | `true` | Preserve the column of a standalone `ds` aligned with a neighboring labeled data field |
 | `instruction_case` | `"lower"` | Instruction mnemonics and simple registers and conditions |
 | `directive_case` | `"upper"` | Structural directive heads such as `SECTION`, `MACRO` and `DEF` |

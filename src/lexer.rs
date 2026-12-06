@@ -22,6 +22,7 @@ pub(crate) struct Lexer {
 pub(crate) struct Code {
     pub end: usize,
     pub contains_literal: bool,
+    pub expansion: bool,
 }
 
 fn continuation(tail: &[u8]) -> bool {
@@ -40,6 +41,7 @@ impl Lexer {
     pub(crate) fn scan(&mut self, line: &str) -> Option<Code> {
         let mut protected = std::mem::take(&mut self.continued) || !matches!(self.mode, Mode::Code);
         let mut contains_literal = false;
+        let mut expansion = false;
         let bytes = line.as_bytes();
         let mut i = 0;
         while i < bytes.len() {
@@ -77,6 +79,7 @@ impl Lexer {
                         return (!protected).then_some(Code {
                             end: i,
                             contains_literal,
+                            expansion,
                         });
                     }
                     b'/' if tail.starts_with(b"/*") => {
@@ -98,7 +101,7 @@ impl Lexer {
                         continue;
                     }
                     b'\\' => {
-                        protected = true;
+                        expansion = true;
                         if continuation(&tail[1..]) {
                             self.continued = true;
                             return None;
@@ -106,7 +109,7 @@ impl Lexer {
                         i += 2;
                         continue;
                     }
-                    b'{' | b'}' => protected = true,
+                    b'{' | b'}' => expansion = true,
                     b':' if tail.starts_with(b"::") => protected = true,
                     _ => {}
                 },
@@ -120,6 +123,7 @@ impl Lexer {
         (!protected).then_some(Code {
             end: bytes.len(),
             contains_literal,
+            expansion,
         })
     }
 }
