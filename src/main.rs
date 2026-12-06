@@ -1,8 +1,10 @@
 use clap::Parser;
 use ignore::WalkBuilder;
-use rsgbfmt::{Config, format_source};
+use rsgbfmt::format_source;
+mod settings;
+use settings::Settings;
 use similar::TextDiff;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -16,6 +18,9 @@ struct Args {
     /// Report differences as a unified diff and exit 1 if formatting is needed.
     #[arg(long)]
     check: bool,
+    /// Format selected files even when excluded by rsgbfmt.toml.
+    #[arg(long)]
+    force: bool,
     /// Use this TOML configuration for every input.
     #[arg(long, value_name = "FILE")]
     config: Option<PathBuf>,
@@ -28,41 +33,6 @@ type Result<T> = std::result::Result<T, String>;
 
 fn problem(path: &Path, err: impl std::fmt::Display) -> String {
     format!("{}: {err}", path.display())
-}
-
-fn parse_config(path: &Path) -> Result<Config> {
-    let source = fs::read_to_string(path).map_err(|e| problem(path, e))?;
-    let config: Config = toml::from_str(&source).map_err(|e| problem(path, e))?;
-    if config.indent_width == 0 {
-        return Err(problem(path, "indent_width must be greater than zero"));
-    }
-    Ok(config)
-}
-
-#[derive(Default)]
-struct Settings {
-    explicit: Option<Config>,
-    directories: HashMap<PathBuf, Config>,
-}
-
-impl Settings {
-    fn at(&mut self, dir: &Path) -> Result<Config> {
-        if let Some(config) = self.explicit.as_ref().or_else(|| self.directories.get(dir)) {
-            return Ok(config.clone());
-        }
-        let path = dir.join("rsgbfmt.toml");
-        let config = if path.try_exists().map_err(|e| problem(&path, e))? {
-            parse_config(&path)?
-        } else if let Some(parent) = dir.parent()
-            && !dir.join(".git").try_exists().map_err(|e| problem(dir, e))?
-        {
-            self.at(parent)?
-        } else {
-            Config::default()
-        };
-        self.directories.insert(dir.to_owned(), config.clone());
-        Ok(config)
-    }
 }
 
 fn assembly_file(path: &Path) -> bool {
@@ -147,10 +117,7 @@ fn run(args: Args) -> Result<bool> {
     let cwd = std::env::current_dir()
         .and_then(|p| p.canonicalize())
         .map_err(|e| e.to_string())?;
-    let mut settings = Settings {
-        explicit: args.config.as_deref().map(parse_config).transpose()?,
-        ..Settings::default()
-    };
+    let mut settings = Settings::new(args.config.as_deref())?;
     let mut paths = args.paths;
     if paths.iter().any(|p| p == OsStr::new("-")) {
         if paths.len() != 1 {
@@ -160,7 +127,7 @@ fn run(args: Args) -> Result<bool> {
         io::stdin()
             .read_to_string(&mut before)
             .map_err(|e| format!("stdin: {e}"))?;
-        let after = format_source(&before, &settings.at(&cwd)?);
+        let after = format_source(&before, &settings.for_stdin(&cwd)?);
         if args.check {
             if before != after {
                 check_diff(Path::new("stdin"), &before, &after)?;
@@ -179,8 +146,10 @@ fn run(args: Args) -> Result<bool> {
     }
     let mut changes = Vec::new();
     for path in discover(&paths)? {
+        let Some(config) = settings.for_file(&path, args.force)? else {
+            continue;
+        };
         let before = fs::read_to_string(&path).map_err(|e| problem(&path, e))?;
-        let config = settings.at(path.parent().expect("canonical file has a parent"))?;
         let after = format_source(&before, &config);
         if before != after {
             changes.push(Change {
