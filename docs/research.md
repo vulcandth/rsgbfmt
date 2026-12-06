@@ -1,0 +1,32 @@
+# Designing a formatter for RGBASM
+
+## What to borrow from Cargo
+
+`cargo fmt` is a toolchain component. Its driver reads Cargo metadata, collects and deduplicates target paths, groups them by Rust edition, and invokes rustfmt. This gives one project command the same formatting rules as the individual-file tool. RGBDS projects can have several Makefile targets and generated or conditional includes. For rsgbfmt, deterministic directory discovery and explicit paths provide a project entry point without running a project's build. [Cargo manual](https://doc.rust-lang.org/cargo/commands/cargo-fmt.html) · [cargo-fmt driver](https://github.com/rust-lang/rustfmt/blob/cd3ce70f46ef/src/cargo-fmt/main.rs)
+
+Rustfmt exposes editing, non-writing checks for CI, and stdin-to-stdout formatting for editors. A config file checked into a project lets contributors share style, while style editions give maintainers a way to manage changes to defaults over time. For an initial RGBASM tool, use explicit project settings and a single formatting function for all entry points. Treat changes to default output as user-visible changes. [Rustfmt usage and style editions](https://github.com/rust-lang/rustfmt/blob/cd3ce70f46ef/README.md) · [Configuration reference](https://rust-lang.github.io/rustfmt/)
+
+Rustfmt's design discusses AST-based rewriting, token streams, and the need to recover source between AST nodes. Its separate emitters handle writing, reporting differences and printing to stdout. RGBASM adds another constraint. Expansion can consume the original spelling of macro arguments before the assembler knows what instructions they represent. Work on the original source, classify only recognized statements, and keep the file I/O outside the formatting engine. Test second-pass stability and compare assembled bytes independently. [Rustfmt design](https://github.com/rust-lang/rustfmt/blob/cd3ce70f46ef/Design.md) · [Emitters](https://github.com/rust-lang/rustfmt/tree/cd3ce70f46ef/src/emitter)
+
+## Language boundaries
+
+RGBASM distinguishes case-insensitive keywords from case-sensitive identifiers. Its lexer has separate paths for normal code, strings, macro arguments and skipped conditional bodies. A semicolon in a literal is data. A backslash can continue a line even when whitespace and a comment follow it. Triple-quoted strings preserve newlines, block comments span lines, and a raw identifier can spell a reserved word. Labels, exports and statement separators can all involve colons. A formatter must carry lexical state between physical lines. [Assembler manual](https://github.com/gbdev/rgbds/blob/a0f5af24e646/man/rgbasm.5) · [Lexer](https://github.com/gbdev/rgbds/blob/a0f5af24e646/src/asm/lexer.cpp)
+
+The Rust rewrite has its own assembler lexer and tests for nested bracketed macro arguments. Its roadmap still lists completing RGBASM. Keep the formatting API independent of either assembler's internal parser. Use the released RGBDS tools for byte comparisons today, and reuse the fixture suite against RSGBDS as it matures. [RSGBDS roadmap](https://codeberg.org/ISSOtm/rsgbds/src/commit/e94a6d1a0f0a/README.md) · [RSGBDS syntax tests](https://codeberg.org/ISSOtm/rsgbds/src/branch/master/tests/asm-link)
+
+## What the projects actually do
+
+The file counts below cover visible `.asm` and `.inc` files in the sampled checkouts. The observations refer to the linked examples, since conventions vary within a project.
+
+| Project | Files | Evidence and design consequence |
+| --- | ---: | --- |
+| Pokécrystal | 2,464 | Tabs, lowercase instructions and data directives, uppercase structural directives. Local jumps can be colonless, and constants can be vertically aligned. Use this as the default. [Guide](https://github.com/pret/pokecrystal/blob/96e5274b540c/STYLE.md) · [Player movement](https://github.com/pret/pokecrystal/blob/96e5274b540c/engine/overworld/player_step.asm) |
+| Pokémon Red | 1,924 | Base stats line up numeric columns with the comment beneath them. A long macro invocation spans several aligned lines. Preserve data operand spacing and continuations. [Dratini data](https://github.com/pret/pokered/blob/1982c0c7c5fe/data/pokemon/base_stats/dratini.asm) |
+| Polished Crystal | 2,852 | Movement code uses mixed-case local names and inline notes. Animation data uses project macros such as `frame`. Preserve names and argument text. [Movement](https://github.com/Rangi42/polishedcrystal/blob/cfeb94461903/engine/overworld/player_step.asm) · [Animation](https://github.com/Rangi42/polishedcrystal/blob/cfeb94461903/gfx/pokemon/arcanine_plain/anim.asm) |
+| rtc3test | 18 | Tables combine local labels, strings and bitwise expressions. The same file uses tab-indented instructions. Preserve expression spelling. [Range tests](https://github.com/aaaaaa123456789/rtc3test/blob/80ae792bf1b3/src/range.asm) |
+| LADX | 465 | Four-space instruction indentation, aligned first operands and uppercase hex. Disassembly lines carry aligned address and byte comments. Expose indentation, operand alignment and hex case independently. [Guide](https://github.com/zladx/LADX-Disassembly/blob/2a5c2c0d6df9/STYLE.md) · [Hookshot handler](https://github.com/zladx/LADX-Disassembly/blob/2a5c2c0d6df9/src/code/entities/18_hookshot_chain.asm) |
+| hardware.inc | 2 | Lowercase definitions, aligned `equ` columns, mixed-case hardware symbols and nested indentation convey structure. Keep directive nesting and alignment available to the author. [Hardware constants](https://github.com/gbdev/hardware.inc/blob/f8c7a649fe66/hardware.inc) |
+
+## Scope of the first release
+
+The RGBFMT proposal suggests separate case controls, indentation, line limits, instruction aliases, label placement and macro exceptions. The discussion also considers operator spacing, data padding and instruction substitutions, and calls for formatting to preserve ROM output. Start with layout and case where the role of the token is clear. Line wrapping, alias conversion and moving labels would require more grammar and equivalence coverage. Use the community project list to grow the compatibility corpus. [RGBFMT proposal and discussion](https://github.com/gbdev/rgbds/issues/1796) · [Community corpus](https://github.com/gbdev/rgbds/issues/1611)
