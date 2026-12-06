@@ -1,0 +1,15 @@
+[package]
+name = "rsgbfmt"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A configurable source formatter for RGBDS Game Boy assembly"
+repository = "https://github.com/vulcandth/rsgbfmt"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+ignore = "0.4"
+serde = { version = "1", features = ["derive"] }
+similar = "2"
+tempfile = "3"
+toml = "1"

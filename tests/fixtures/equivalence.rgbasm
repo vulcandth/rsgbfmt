@@ -1,0 +1,24 @@
+section "Formatter fixture", ROM0[0]
+Entry::
+    LD   A,$Af
+    LD   HL,Data
+.loop
+    XOR [HL]
+    JR NZ,.loop
+    RET
+
+macro emit_spelling
+    db "\1"
+endm
+Data:
+    emit_spelling A   +   MixedCase
+    DB "semi;colon,comma", $ef
+    DB """line one
+   LD A,B
+line three"""
+    DB  $fA,  $B0
+    db 1, \ ; continuation
+      2
+    DB 3 /* comment
+      LD A,B
+    */ , 4
