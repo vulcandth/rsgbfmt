@@ -78,7 +78,7 @@ Exclusions apply in check and write modes, including explicitly named files. Use
 | `operand_column` | `0` | Minimum distance from the start of the mnemonic to the first operand, 0–255. Zero gives one separating space |
 | `space_after_comma` | `true` | Add a space after outer directive commas and commas between simple instruction operands |
 | `align_blocks` | `true` | Align declaration operators, labeled fields and consecutive macro calls. Set to `false` for compact statement spacing |
-| `align_macro_arguments` | `false` | With block alignment enabled, align first arguments even in runs that use a single space throughout. By default, a tab or extra space before an argument starts alignment for that run |
+| `align_macro_arguments` | `false` | With block alignment enabled, align first arguments even in compact runs and numeric tables. By default, compact calls use one space, existing padding for a decimal first field in a comma-separated list is retained, and other padded runs align their first arguments |
 | `macro_names` | `[]` | Case-sensitive names of external macros for ambiguous calls. Definitions in the current source file are discovered automatically |
 | `preserve_ds_alignment` | `true` | Preserve the column of a standalone `ds` aligned with a neighboring labeled data field |
 | `instruction_case` | `"lower"` | Instruction mnemonics and simple registers and conditions |

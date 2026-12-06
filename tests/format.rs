@@ -270,6 +270,8 @@ fn external_macro_name_and_first_argument_columns() {
     let compact =
         format!("{setup}MACRO nested_calls\n\tshort x\n\tlong_emitter x\nENDM\n\tnested_calls\n");
     verify(&compact, &compact, &Config::default());
+    let coordinates = format!("{setup}\tshort  -1,  2\n\tshort -10, 12\n\tshort   0,  6\n");
+    verify(&coordinates, &coordinates, &Config::default());
     verify(
         &compact,
         &compact.replace("short x", "short        x"),

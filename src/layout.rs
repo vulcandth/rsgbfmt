@@ -183,6 +183,15 @@ impl<'a> Line<'a> {
         width(&self.text[..offset], tab)
     }
 
+    fn decimal_first_field(&self) -> bool {
+        let Some((first, _)) = self.args.split_once(',') else {
+            return false;
+        };
+        let first = first.trim_end_matches(crate::BLANK);
+        let digits = first.strip_prefix(['-', '+']).unwrap_or(first);
+        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+    }
+
     pub fn directive_margin(&self, cfg: &Config, tab: usize) -> usize {
         match (cfg.indent, self.directive_level) {
             (Indent::Preserve, _) | (_, None) => width(self.leading, tab),
@@ -322,8 +331,22 @@ pub(crate) fn align(lines: &mut [Line<'_>], cfg: &Config, tab: usize) {
         i = last + 1;
     }
     if cfg.align_blocks {
+        if !cfg.align_macro_arguments {
+            for row in lines
+                .iter_mut()
+                .filter(|r| r.kind == Kind::Macro && r.decimal_first_field())
+            {
+                let gap = &row.rest[..row.rest.len() - row.args.len()];
+                if gap.bytes().all(|b| b == b' ') {
+                    // The padding belongs to a right-aligned decimal field,
+                    // commonly a map coordinate or sprite offset.
+                    row.macro_gap = gap.len();
+                }
+            }
+        }
         let call = |row: &Line<'_>| {
             row.kind == Kind::Macro
+                && (cfg.align_macro_arguments || !row.decimal_first_field())
                 && row.column.is_none()
                 && row.label.is_empty()
                 && !row.args.is_empty()
