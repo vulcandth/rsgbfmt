@@ -12,7 +12,7 @@ Rustfmt's design discusses AST-based rewriting, token streams, and the need to r
 
 RGBASM distinguishes case-insensitive keywords from case-sensitive identifiers. Its lexer has separate paths for normal code, strings, macro arguments and skipped conditional bodies. A semicolon in a literal is data. A backslash can continue a line even when whitespace and a comment follow it. Triple-quoted strings preserve newlines, block comments span lines, and a raw identifier can spell a reserved word. Labels, exports and statement separators can all involve colons. A formatter must carry lexical state between physical lines. [Assembler manual](https://github.com/gbdev/rgbds/blob/a0f5af24e646/man/rgbasm.5) · [Lexer](https://github.com/gbdev/rgbds/blob/a0f5af24e646/src/asm/lexer.cpp)
 
-The Rust rewrite has its own assembler lexer and tests for nested bracketed macro arguments. Its roadmap still lists completing RGBASM. Keep the formatting API independent of either assembler's internal parser. Use the released RGBDS tools for byte comparisons today, and reuse the fixture suite against RSGBDS as it matures. [RSGBDS roadmap](https://codeberg.org/ISSOtm/rsgbds/src/commit/e94a6d1a0f0a/README.md) · [RSGBDS syntax tests](https://codeberg.org/ISSOtm/rsgbds/src/branch/master/tests/asm-link)
+The Rust rewrite has its own assembler lexer and tests for nested bracketed macro arguments. Its roadmap still lists completing RGBASM. Keep the formatting API independent of either assembler's internal parser. Use the released RGBDS tools for byte comparisons today, and reuse the fixture suite against RSGBDS as it matures. [RSGBDS roadmap](https://codeberg.org/ISSOtm/rsgbds/src/commit/e94a6d1a0f0a3e310eb00929374c2bdfab9fc460/README.md) · [RSGBDS syntax tests](https://codeberg.org/ISSOtm/rsgbds/src/commit/e94a6d1a0f0a3e310eb00929374c2bdfab9fc460/tests/asm-link)
 
 ## What the projects actually do
 
@@ -30,3 +30,20 @@ The file counts below cover visible `.asm` and `.inc` files in the sampled check
 ## Scope of the first release
 
 The RGBFMT proposal suggests separate case controls, indentation, line limits, instruction aliases, label placement and macro exceptions. The discussion also considers operator spacing, data padding and instruction substitutions, and calls for formatting to preserve ROM output. Start with layout and case where the role of the token is clear. Line wrapping, alias conversion and moving labels would require more grammar and equivalence coverage. Use the community project list to grow the compatibility corpus. [RGBFMT proposal and discussion](https://github.com/gbdev/rgbds/issues/1796) · [Community corpus](https://github.com/gbdev/rgbds/issues/1611)
+
+## Verification of the initial implementation
+
+On December 5, 2026, we copied the assembly files at the six revisions above to temporary project directories, ran the default formatter on each directory, and ran `rsgbfmt --check` on the result. All 7,725 files passed the second check.
+
+| Project | Files changed on the first pass | Files changed on the second |
+| --- | ---: | ---: |
+| Pokécrystal | 20 | 0 |
+| Pokémon Red | 25 | 0 |
+| Polished Crystal | 40 | 0 |
+| rtc3test | 6 | 0 |
+| LADX | 373 | 0 |
+| hardware.inc | 2 | 0 |
+
+For a complete ROM comparison, we assembled, linked and fixed rtc3test before and after formatting using RGBDS 0.4.2 and the ROM settings from its Makefile. Both 32,768-byte outputs had SHA-256 `a271013fb37ea1d927b854798401320b220d57abb3ca77f3d318ceb8a9def30d`. The other five project-wide checks measure formatting stability. [rtc3test Makefile](https://github.com/aaaaaa123456789/rtc3test/blob/80ae792bf1b3/Makefile)
+
+The repository's regression tests use RGBDS 1.0.4. They assemble and link the exact source passed to the formatter and its output, check the bytes, and exercise the default and alternative layouts. The CLI tests also check discovery, nested configuration, error handling, stdin, and non-writing diffs. [Test suite](../tests)
