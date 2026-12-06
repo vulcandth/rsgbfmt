@@ -36,6 +36,7 @@ pub struct Config {
     /// Minimum distance from the start of a mnemonic to its first operand.
     pub operand_column: u8,
     pub space_after_comma: bool,
+    pub preserve_ds_alignment: bool,
     pub instruction_case: Case,
     pub directive_case: Case,
     pub control_case: Case,
@@ -50,6 +51,7 @@ impl Default for Config {
             indent_width: 4,
             operand_column: 0,
             space_after_comma: true,
+            preserve_ds_alignment: true,
             instruction_case: Case::Lower,
             directive_case: Case::Upper,
             control_case: Case::Preserve,

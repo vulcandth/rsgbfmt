@@ -47,3 +47,16 @@ On December 5, 2026, we copied the assembly files at the six revisions above to 
 For a complete ROM comparison, we assembled, linked and fixed rtc3test before and after formatting using RGBDS 0.4.2 and the ROM settings from its Makefile. Both 32,768-byte outputs had SHA-256 `a271013fb37ea1d927b854798401320b220d57abb3ca77f3d318ceb8a9def30d`. The other five project-wide checks measure formatting stability. [rtc3test Makefile](https://github.com/aaaaaa123456789/rtc3test/blob/80ae792bf1b3/Makefile)
 
 The repository's regression tests use RGBDS 1.0.4. They assemble and link the exact source passed to the formatter and its output, check the bytes, and exercise the default and alternative layouts. The CLI tests also check discovery, nested configuration, error handling, stdin, and non-writing diffs. [Test suite](../tests)
+
+## Path rules and block indentation
+
+We repeated the comparison on the same two Crystal revisions after adding block indentation, aligned reservations and per-file configuration. Counts below are changed source lines. Each change replaces one line.
+
+| Project | Original defaults | Updated defaults | With project path rules |
+| --- | ---: | ---: | ---: |
+| Pokécrystal | 678 in 20 files | 666 in 14 files | 24 in 13 files |
+| Polished Crystal | 1,055 in 40 files | 858 in 26 files | 88 in 23 files |
+
+For Pokécrystal the only configured rule excluded `constants/hardware.inc`. Polished Crystal used the same exclusion and the three style exceptions in the [README](../README.md#configuration). Both projects also passed a separate direct check of the hardware include with `directive_case = "preserve"` as a file override. With the project rules, formatting twice produced zero second-pass changes across all 5,316 files. These corpus checks measure source changes and idempotence.
+
+The four aligned `ds` fields in Pokécrystal's `macros/ram.asm` retain their original columns. The 141 previously changed lines in Polished Crystal's `engine/overworld/load_map_part.asm` now retain their nested repeat indentation. The default still compacts instruction spacing in examples such as `cp  PAD_UP` and `ld b,  6`. Protected macro-argument lines keep their source indentation, even where a neighboring ordinary statement moves to the enclosing block's body indent.

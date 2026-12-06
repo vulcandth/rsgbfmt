@@ -30,6 +30,12 @@ fn continuation(tail: &[u8]) -> bool {
 }
 
 impl Lexer {
+    /// A keyword at the beginning of this line belongs to a new statement,
+    /// even if the rest of the statement contains a protected macro escape.
+    pub(crate) fn starts_statement(&self) -> bool {
+        matches!(self.mode, Mode::Code) && !self.continued
+    }
+
     /// Return the editable code prefix length, or protect the entire line.
     pub(crate) fn scan(&mut self, line: &str) -> Option<Code> {
         let mut protected = std::mem::take(&mut self.continued) || !matches!(self.mode, Mode::Code);

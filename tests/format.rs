@@ -109,3 +109,70 @@ fn text_boundaries() {
         verify(input, input, &Config::default());
     }
 }
+
+#[test]
+fn macro_branches_repetitions_and_instruction_spacing() {
+    let input = concat!(
+        "SECTION \"Blocks\", ROM0\nDEF PAD_UP EQU 1\n",
+        "MACRO row\n\tif \\1\n\t\tand PAD_UP\n\t\tcp  PAD_UP\n",
+        "\telif 1\n\t\tld b,  6\n\telse\n\t\tdb \\1\n\tendc\n",
+        "\tfor i, 0, \\1\n\t\trept 2\n  LD A,B\n\t\tendr\n  INC C\n\tendr\n  RET\nENDM\n",
+        "\trow 1\n\trow 0\n  RET\n",
+    );
+    let expected = input
+        .replace("cp  PAD_UP", "cp PAD_UP")
+        .replace("b,  6", "b, 6")
+        .replace("  LD A,B", "\t\t\tld a, b")
+        .replace("  INC C", "\t\tinc c")
+        .replace("  RET", "\tret");
+    verify(input, &expected, &Config::default());
+    let spaces = Config {
+        indent: Indent::Spaces,
+        indent_width: 2,
+        ..Config::default()
+    };
+    let expected = expected
+        .replace("\t\t\tld a, b", "      ld a, b")
+        .replace("\t\tinc c", "    inc c")
+        .replace("\t\tand PAD_UP", "    and PAD_UP")
+        .replace("\t\tcp PAD_UP", "    cp PAD_UP")
+        .replace("\t\tld b, 6", "    ld b, 6")
+        .replace("\tret", "  ret");
+    verify(input, &expected, &spaces);
+}
+
+#[test]
+fn keywords_inside_literals_comments_and_continuations_do_not_open_blocks() {
+    let input = concat!(
+        "SECTION \"Protected\", ROM0\n",
+        "\tdb \"\"\"start\n\t\tFOR x, 1\nend\"\"\"\n",
+        "/*\n\t\tMACRO phantom\n*/\n",
+        "\tdb \"continued\\\n\t\tREPT 2\"\n  LD B,  6\n"
+    );
+    verify(
+        input,
+        &input.replace("  LD B,  6", "\tld b, 6"),
+        &Config::default(),
+    );
+}
+
+#[test]
+fn preserve_matching_reservation_columns_including_macro_fields() {
+    let input = concat!(
+        "SECTION \"Fields\", ROM0\n",
+        "MACRO record\n",
+        "        DS 1\n        ds 2\n\\1End:: db 3\n        ds 1\n",
+        "       ds 1\nENDM\n\trecord Example\n",
+        "More::  dw 2\n        ds 2\n\n        ds 3\n"
+    );
+    let expected = input
+        .replace("        DS 1", "        ds 1")
+        .replace("\n       ds 1\nENDM", "\n\tds 1\nENDM")
+        .replace("\n\n        ds 3", "\n\n\tds 3");
+    verify(input, &expected, &Config::default());
+    let config = Config {
+        preserve_ds_alignment: false,
+        ..Config::default()
+    };
+    verify(input, &expected.replace("        ds", "\tds"), &config);
+}

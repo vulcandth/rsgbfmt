@@ -41,18 +41,41 @@ Main::
 
 The formatter handles instruction indentation, the gap before operands, commas, and case for recognized mnemonics, simple register/condition operands and standalone hex operands. It also formats the heads of recognized directives. For data directives it preserves operand spacing, including hand-aligned tables, and can change the case of lists consisting entirely of hexadecimal literals.
 
+Inside `MACRO`, `IF`, `REPT`, and `FOR`, ordinary instructions and data start one indentation level beyond the opening directive. Openers keep their source placement, so a flush-left conditional can surround a routine, while an indented repeat inside a macro gives its body an extra level. `ELIF` and `ELSE` continue the same conditional. The formatter tracks blocks through macro parameters without expanding them.
+
+A standalone `ds` keeps its indentation when it lines up with the data directive of an adjacent labeled field. This works on either side of a field and across consecutive reservations in the same column. Ordinary instructions still use the configured operand spacing, including `cp PAD_UP` and `ld b, 6`.
+
 Labels, macro calls, multi-statement lines, block comments, interpolated code and multiline literals or continuations pass through verbatim. String contents and comment text retain their spelling. Complex instruction expressions retain their internal spelling. The initial release targets RGBASM. RSGBDS support is a future compatibility target. See the [research and compatibility notes](docs/research.md).
 
 ## Configuration
 
 The nearest `rsgbfmt.toml` applies to each file. Lookup starts in its directory and ends at the Git root or filesystem root. Stdin uses the working directory. Use `--config path/to/style.toml` to select one configuration for every input. Omitted fields use the defaults below.
 
+To keep an upstream include byte-for-byte and choose local conventions for project-owned files, put path rules in the project-root `rsgbfmt.toml`:
+
+```toml
+exclude = ["constants/hardware.inc"]
+
+[[overrides]]
+paths = ["constants/hardware_constants.asm", "engine/events/cable_car.asm"]
+directive_case = "preserve"
+
+[[overrides]]
+paths = ["data/events/odd_eggs.asm"]
+hex_case = "preserve"
+```
+
+Paths are case-sensitive globs relative to the selected config file's directory. Use `/` on every platform, `*` within a component, and `**` across directories (for example, `vendor/**`). Each matching override inherits the base settings. Matches apply in declaration order, with later rules winning for settings they specify. To format `hardware.inc` in its own style, remove its exclusion and add an override for that path with `directive_case = "preserve"`.
+
+Exclusions apply in check and write modes, including explicitly named files. Use `rsgbfmt --force constants/hardware.inc` to bypass the config exclusion for that invocation. Normal discovery still follows ignore files. Stdin has no filename and uses the selected config's base style.
+
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `indent` | `"tabs"` | One tab, a fixed number of `"spaces"`, or `"preserve"` for instruction and data indentation |
-| `indent_width` | `4` | Spaces per instruction or data indent, 1–255 |
+| `indent` | `"tabs"` | Indent each level with a tab or `"spaces"`, or keep existing indentation with `"preserve"` |
+| `indent_width` | `4` | Spaces per level and tab stop width when measuring source columns, 1–255 |
 | `operand_column` | `0` | Minimum distance from the start of the mnemonic to the first operand, 0–255. Zero gives one separating space |
 | `space_after_comma` | `true` | Add a space after commas between simple instruction operands |
+| `preserve_ds_alignment` | `true` | Preserve the column of a standalone `ds` aligned with a neighboring labeled data field |
 | `instruction_case` | `"lower"` | Instruction mnemonics and simple registers and conditions |
 | `directive_case` | `"upper"` | Structural directive heads such as `SECTION`, `MACRO` and `DEF` |
 | `control_case` | `"preserve"` | Control directive heads such as `IF`, `REPT` and `ENDR` |

@@ -1,5 +1,6 @@
 //! Source-to-source formatting for RGBASM.
 mod config;
+mod layout;
 mod lexer;
 
 pub use config::{Case, Config, Indent};
@@ -40,10 +41,13 @@ const REGISTERS: &[&str] = &[
     "z", "nz", "nc", "!z", "!c", "!nz", "!nc",
 ];
 
-fn indent(config: &Config, original: &str, out: &mut String) {
+fn indent(config: &Config, original: &str, level: usize, out: &mut String) {
     match config.indent {
-        Indent::Tabs => out.push('\t'),
-        Indent::Spaces => out.extend(std::iter::repeat_n(' ', usize::from(config.indent_width))),
+        Indent::Tabs => out.extend(std::iter::repeat_n('\t', level)),
+        Indent::Spaces => out.extend(std::iter::repeat_n(
+            ' ',
+            level * usize::from(config.indent_width),
+        )),
         Indent::Preserve => out.push_str(original),
     }
 }
@@ -71,7 +75,14 @@ fn operand(text: &str, config: &Config, out: &mut String) {
     }
 }
 
-fn format_line(line: &str, scan: lexer::Code, config: &Config, out: &mut String) {
+fn format_line(
+    line: &str,
+    scan: lexer::Code,
+    level: usize,
+    aligned: bool,
+    config: &Config,
+    out: &mut String,
+) {
     let end = scan.end;
     let code = line[..end].trim_end_matches(BLANK);
     let statement = code.trim_start_matches(BLANK);
@@ -80,7 +91,7 @@ fn format_line(line: &str, scan: lexer::Code, config: &Config, out: &mut String)
     let key = head.to_ascii_lowercase();
 
     if INSTRUCTIONS.contains(&key.as_str()) {
-        indent(config, leading, out);
+        indent(config, leading, level, out);
         config.instruction_case.write(head, out);
         if !rest.is_empty() {
             let gap = usize::from(config.operand_column)
@@ -107,7 +118,11 @@ fn format_line(line: &str, scan: lexer::Code, config: &Config, out: &mut String)
             }
         }
     } else if DATA.contains(&key.as_str()) {
-        indent(config, leading, out);
+        if aligned {
+            out.push_str(leading);
+        } else {
+            indent(config, leading, level, out);
+        }
         config.data_case.write(head, out);
         if !scan.contains_literal && rest.split(',').all(|arg| is_hex(arg.trim_matches(BLANK))) {
             config.hex_case.write(rest, out);
@@ -138,6 +153,9 @@ fn format_line(line: &str, scan: lexer::Code, config: &Config, out: &mut String)
 pub fn format_source(source: &str, config: &Config) -> String {
     let mut out = String::with_capacity(source.len());
     let mut lexer = Lexer::default();
+    let mut blocks = layout::Blocks::default();
+    let mut lines = Vec::new();
+    let tab = usize::from(config.indent_width).max(1);
     let body = source.strip_prefix('\u{feff}').unwrap_or(source);
     out.push_str(&source[..source.len() - body.len()]);
     for physical in body.split_inclusive('\n') {
@@ -149,12 +167,34 @@ pub fn format_source(source: &str, config: &Config) -> String {
             // CR-only files need physical-line scanning of their own.
             return source.to_owned();
         }
-        if let Some(scan) = lexer.scan(line) {
-            format_line(line, scan, config, &mut out);
-        } else {
-            out.push_str(line);
+        let level = blocks.level();
+        let mut field = layout::Field::Other;
+        if lexer.starts_statement() {
+            blocks.observe(line, tab);
+            if config.preserve_ds_alignment {
+                field = layout::Field::read(line, tab);
+            }
         }
-        out.push_str(&physical[line.len()..]);
+        lines.push(layout::Line {
+            text: line,
+            ending: &physical[line.len()..],
+            level,
+            field,
+            scan: lexer.scan(line),
+            aligned: false,
+        });
+    }
+    if config.preserve_ds_alignment {
+        layout::mark_aligned(lines.iter_mut());
+        layout::mark_aligned(lines.iter_mut().rev());
+    }
+    for line in lines {
+        if let Some(scan) = line.scan {
+            format_line(line.text, scan, line.level, line.aligned, config, &mut out);
+        } else {
+            out.push_str(line.text);
+        }
+        out.push_str(line.ending);
     }
     out
 }
