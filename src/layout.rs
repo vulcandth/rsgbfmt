@@ -84,6 +84,7 @@ pub(crate) struct Line<'a> {
     pub directive_level: Option<usize>,
     pub column: Option<usize>,
     pub macro_gap: usize,
+    pub table_gap: Option<usize>,
 }
 
 impl<'a> Line<'a> {
@@ -137,6 +138,7 @@ impl<'a> Line<'a> {
             directive_level: None,
             column: None,
             macro_gap: 1,
+            table_gap: None,
         }
     }
 
@@ -202,6 +204,7 @@ impl<'a> Line<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
+    Asset,
     Field,
     Storage,
     Alias,
@@ -243,14 +246,15 @@ fn slot(row: &Line<'_>, cfg: &Config, tab: usize) -> Option<Slot> {
             },
         });
     }
-    if !row.label.is_empty() && matches!(row.kind, Kind::Data | Kind::Macro) {
+    let asset = matches!(row.key.as_str(), "incbin" | "include");
+    if !row.label.is_empty() && (asset || matches!(row.kind, Kind::Data | Kind::Macro)) {
         let margin = if matches!(cfg.indent, Indent::Preserve) {
             margin
         } else {
             0
         };
         return Some(Slot {
-            group: Group::Field,
+            group: if asset { Group::Asset } else { Group::Field },
             margin,
             minimum: margin + row.label.chars().count() + 1,
             existing: row.old_column(row.head, tab),

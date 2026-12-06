@@ -96,7 +96,7 @@ pub(crate) fn definition_operator(word: &str) -> bool {
 
 /// Visit outer arguments only. Commas in literals, escapes, memory operands
 /// and function calls belong to the expression that contains them.
-pub(crate) fn arguments(text: &str, mut visit: impl FnMut(&str)) {
+pub(crate) fn arguments<'a>(text: &'a str, mut visit: impl FnMut(&'a str)) {
     let bytes = text.as_bytes();
     let mut quote: Option<(u8, bool)> = None;
     let mut depth = 0usize;

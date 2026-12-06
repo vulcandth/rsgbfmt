@@ -2,7 +2,14 @@ use std::{fs, process::Command};
 
 /// Assemble the exact input bytes, then resolve all references and return the ROM.
 pub fn rom(source: &[u8]) -> Vec<u8> {
+    rom_with_files(source, &[])
+}
+
+pub fn rom_with_files(source: &[u8], files: &[(&str, &[u8])]) -> Vec<u8> {
     let dir = tempfile::tempdir().unwrap();
+    for (name, bytes) in files {
+        fs::write(dir.path().join(name), bytes).unwrap();
+    }
     fs::write(dir.path().join("fixture.asm"), source).unwrap();
     for (tool, args) in [
         ("rgbasm", ["-o", "fixture.o", "fixture.asm"]),

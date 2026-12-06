@@ -2,7 +2,9 @@
 mod config;
 mod layout;
 mod lexer;
+mod macro_blocks;
 mod statement;
+mod tables;
 use layout::{Kind, Line};
 use std::collections::HashSet;
 
@@ -147,20 +149,25 @@ fn directive_args(row: &Line<'_>, scan: &lexer::Code, cfg: &Config, out: &mut St
         out.push_str(row.args);
         return;
     }
-    let mut first = true;
+    let mut index = 0;
     statement::arguments(row.args, |arg| {
-        if !first {
+        let position = index;
+        index += 1;
+        if position > 0 {
             out.push(',');
             if arg.trim_matches(BLANK).is_empty() {
                 return;
             }
-            if row.kind == Kind::Data && cfg.align_blocks && arg.starts_with("  ") {
+            if position == 1
+                && let Some(gap) = row.table_gap
+            {
+                spaces(out, gap);
+            } else if row.kind == Kind::Data && cfg.align_blocks && arg.starts_with("  ") {
                 out.push_str(&arg[..arg.len() - arg.trim_start_matches(BLANK).len()]);
             } else if cfg.space_after_comma {
                 out.push(' ');
             }
         }
-        first = false;
         let arg = arg.trim_matches(BLANK);
         if row.kind == Kind::Data && is_hex(arg) {
             cfg.hex_case.write(arg, out)
@@ -290,6 +297,10 @@ pub fn format_source(source: &str, config: &Config) -> String {
     let tab = usize::from(config.indent_width).max(1);
     let body = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut names: HashSet<&str> = config.macro_names.iter().map(String::as_str).collect();
+    for (parent, children) in &config.macro_blocks {
+        names.insert(parent);
+        names.extend(children.iter().map(String::as_str));
+    }
     for physical in body.split_inclusive('\n') {
         let text = physical
             .strip_suffix("\r\n")
@@ -315,7 +326,9 @@ pub fn format_source(source: &str, config: &Config) -> String {
     for row in &mut lines {
         row.classify_call(&names);
     }
+    macro_blocks::indent_members(&mut lines, &config.macro_blocks);
     layout::align(&mut lines, config, tab);
+    tables::align(&mut lines, config, tab);
     let mut out = String::with_capacity(source.len());
     out.push_str(&source[..source.len() - body.len()]);
     for row in lines {

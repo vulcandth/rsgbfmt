@@ -294,3 +294,74 @@ fn directive_arguments_in_macro_blocks() {
     );
     verify(src, expected, &Config::default());
 }
+
+#[test]
+fn labeled_asset_table() {
+    let input = "SECTION \"Assets\", ROM0\nPic:: incbin \"asset.bin\",1,2\nPicFrames: include \"frames.inc\"\n\nTile:       INCBIN \"asset.bin\"\n";
+    let expected = "SECTION \"Assets\", ROM0\nPic::      INCBIN \"asset.bin\", 1, 2\nPicFrames: INCLUDE \"frames.inc\"\n\nTile:       INCBIN \"asset.bin\"\n";
+    let assets: &[(&str, &[u8])] = &[("asset.bin", &[1, 2, 3]), ("frames.inc", b" db 42\n")];
+    let objects = support::rom_with_files(input.as_bytes(), assets);
+    for (align_blocks, wanted) in [
+        (true, expected.to_owned()),
+        (
+            false,
+            expected
+                .replace("::      ", ":: ")
+                .replace("Tile:       ", "Tile: "),
+        ),
+    ] {
+        let style = Config {
+            align_blocks,
+            ..Config::default()
+        };
+        let actual = format_source(input, &style);
+        assert_eq!(actual, wanted);
+        assert_eq!(format_source(&actual, &style), actual);
+        assert!(support::rom_with_files(actual.as_bytes(), assets) == objects);
+    }
+}
+
+#[test]
+fn configured_macro_families_follow_conditional_paths() {
+    let config: Config =
+        toml::from_str("macro_blocks = { parent = ['member', 'subgroup'], subgroup = ['part'] }")
+            .unwrap();
+    let prelude = "MACRO parent\n\tdb 1\nENDM\nMACRO member\n\tdb 2\nENDM\nMACRO subgroup\n\tdb 3\nENDM\nMACRO part\n\tdb 4\nENDM\nSECTION \"Groups\", ROM0\n";
+    let src = "parent\nif 1\nsubgroup\nelse\nmember\nendc\npart\nparent\n; children\n\nsubgroup\npart\nmember\nBoundary:\nmember\n";
+    let expected = "\tparent\nif 1\n\t\tsubgroup\nelse\n\t\tmember\nendc\n\tpart\n\tparent\n; children\n\n\t\tsubgroup\n\t\t\tpart\n\t\tmember\nBoundary:\n\tmember\n";
+    verify(
+        &format!("{prelude}{src}"),
+        &format!("{prelude}{expected}"),
+        &config,
+    );
+}
+
+#[test]
+fn configurable_directive_value_columns() {
+    let src = "SECTION \"Values\", ROM0\ncharmap  \"a,b\" ,1 ; key\nCHARMAP \"c\",2\n\ncharmap \"q\",       3\n\tdb STRCMP(\"a,b\", \"x\"),1,2\n\tdb 0,3,4\n";
+    let standard = "SECTION \"Values\", ROM0\nCHARMAP \"a,b\", 1 ; key\nCHARMAP \"c\",   2\n\nCHARMAP \"q\",       3\n\tdb STRCMP(\"a,b\", \"x\"), 1, 2\n\tdb 0, 3, 4\n";
+    verify(src, standard, &Config::default());
+    let compact = standard
+        .replace("\"c\",   2", "\"c\", 2")
+        .replace("\"q\",       3", "\"q\", 3");
+    verify(
+        src,
+        &compact,
+        &Config {
+            directive_tables: vec![],
+            ..Config::default()
+        },
+    );
+    let data = compact.replace(
+        "db 0, 3",
+        &format!("db 0,{}3", " ".repeat("STRCMP(\"a,b\", \"x\")".len())),
+    );
+    verify(
+        src,
+        &data,
+        &Config {
+            directive_tables: vec!["DB".into()],
+            ..Config::default()
+        },
+    );
+}

@@ -49,6 +49,8 @@ Labels start in column one by default. Global, exported, raw, local and anonymou
 
 Multiline literal contents, continuation payloads, and comment text retain their spelling. RGBASM is the supported assembler. See the [research and compatibility notes](docs/research.md).
 
+Adjacent labeled `INCBIN` and `INCLUDE` rows share a directive column. For example, a sprite's front image, back image and frame include can occupy one table. An existing shared column is retained. Set `align_blocks = false` for one space between each label and its directive.
+
 ## Configuration
 
 The nearest `rsgbfmt.toml` applies to each file. Lookup starts in its directory and ends at the Git root or filesystem root. Stdin uses the working directory. Use `--config path/to/style.toml` to select one configuration for every input. Omitted fields use the defaults below.
@@ -71,6 +73,23 @@ Paths are case-sensitive globs relative to the selected config file's directory.
 
 Exclusions apply in check and write modes, including explicitly named files. Use `rsgbfmt --force constants/hardware.inc` to bypass the config exclusion for that invocation. Normal discovery still follows ignore files. Stdin has no filename and uses the selected config's base style.
 
+Polished Crystal's trainer entries and character map can express their conventions with two path rules.
+
+```toml
+[[overrides]]
+paths = ["data/trainers/parties.asm"]
+macro_blocks = { tr_mon = ["tr_moves", "tr_extra", "tr_dvs", "tr_evs"] }
+
+[[overrides]]
+paths = ["constants/charmap.asm"]
+directive_tables = ["charmap"]
+directive_case = "preserve"
+```
+
+A `macro_blocks` key names a parent call. Each listed child indents one level beneath its active parent. A child can itself be a parent. Siblings reuse the same level, and a label or unrelated statement ends the group. Comments and blank lines can separate members. Each conditional branch starts with the parents active at its `IF`, and only parents shared by every branch continue after `ENDC`. Macro definitions and repeat bodies have their own scope.
+
+`directive_tables` aligns the second argument in adjacent rows of the same directive. For `CHARMAP`, this is the value after the quoted key. Quoted commas and commas in nested expressions stay inside their argument. If the values already share a column, the formatter retains it. Otherwise, it uses the narrowest column that fits every key. Blank lines, standalone comments and other directives start a new table. Directive case is controlled separately.
+
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `indent` | `"tabs"` | Indent each level with a tab or `"spaces"`, or keep existing indentation with `"preserve"` |
@@ -80,6 +99,8 @@ Exclusions apply in check and write modes, including explicitly named files. Use
 | `align_blocks` | `true` | Align declaration operators, labeled fields and consecutive macro calls. Set to `false` for compact statement spacing |
 | `align_macro_arguments` | `false` | With block alignment enabled, align first arguments even in compact runs and numeric tables. By default, compact calls use one space, existing padding for a decimal first field in a comma-separated list is retained, and other padded runs align their first arguments |
 | `macro_names` | `[]` | Case-sensitive names of external macros for ambiguous calls. Definitions in the current source file are discovered automatically |
+| `macro_blocks` | `{}` | Case-sensitive parent macro names mapped to child macro names. Applies independently of horizontal block alignment |
+| `directive_tables` | `["charmap"]` | Case-insensitive names of directives whose second arguments align when block alignment is enabled. Set to `[]` to disable value columns |
 | `preserve_ds_alignment` | `true` | Preserve the column of a standalone `ds` aligned with a neighboring labeled data field |
 | `instruction_case` | `"lower"` | Instruction mnemonics and simple registers and conditions |
 | `directive_case` | `"upper"` | Structural directive heads such as `SECTION`, `MACRO` and `DEF` |
